@@ -22,23 +22,25 @@ Applies to every request to design, change, slice or open a printed part, by any
    1. **Material:** which one they have or want to use. This comes first because it affects walls, clearances and settings.
    2. **Typical use:** where it lives, what it holds, heat, sun, water, flexing, knocks.
    3. **Strength:** whether they want it checked and optimised. Many parts don't need it. If yes, ask what it must hold and how it is mounted.
+   4. **Fit:** whether any piece slides, clips, screws or presses into another piece or a real object, and how: loose, sliding, snug or press. For real objects, ask for caliper measurements.
    Never guess these answers. A subagent can't ask, so it returns the questions to the main agent.
 2. **Recommend a material** for that use, with the reason, and say so if their choice is a poor fit. The user decides.
    - PLA: stiff, easy, indoor; softens around 55-60 C and creeps under constant load. PETG: tougher, handles warmth (about 70-75 C), clips and damp places. ABS: heat (about 95 C), needs an enclosure. ASA: like ABS, for sun and outdoors. TPU: flexible, grips and bumpers. These are typical values; check the spool.
-3. **Save the answers:** `python3 tools/gate.py intake <part> --material PETG --use "..." --strength yes|no [--load "30 N up on one post"]`
+3. **Save the answers:** `python3 tools/gate.py intake <part> --material PETG --use "..." --strength yes|no [--load "30 N up on one post"] --fit no|"strap, sliding"`
 4. **Design**, then show a render and get the user's OK on the shape.
 5. **Strength, only if they said yes:** `uv run python tools/strength_check.py FILE --load <box> --force <Fx,Fy,Fz> [--fix <box>] [--material PLA]`. Run it with only the file to get the bounding box; `--help` explains the boxes. 10 N is about 1 kg. Limits are typical, not measured on this printer, so report estimates. Prefer STEP: STL/3MF models use blocks and are rough on thin walls.
-6. **Print simulation, always:** `uv run python tools/print_check.py FILE`. Use the Orca `.3mf` if there is one. It finds lines printed on air, long bridges, nozzle collisions, moves off the bed and excess flow; not warping, heat, sagging or the head's full shape.
-7. **Fix and repeat.** Exit codes: 0 passed, 1 problem, 2 could not judge (never a pass). Explain a remaining problem and ask; only if the user accepts it: `python3 tools/gate.py waive FILE print|strength "reason"`.
-8. **Show it in Orca:** open the checked `.3mf` for the user. They click Slice plate and look at the preview. Read their slice through the `orcaslicer` MCP and compare it with the checks.
-9. **The user approves the final print.** Never send a job to the printer without their explicit OK for that slice.
-10. **Afterwards, ask how it came out** (fit, strength, defects) and add it to `parts/<part>/notes.md`. Read those notes before changing the part.
+6. **Fit, only if pieces must fit:** `uv run python tools/fit_check.py FILE [FILE2] --fixed 0 --moving 1 --move dx,dy,dz [--slide x-129] --fit loose|sliding|snug|press`. Run it with only the file to list the bodies. It slides one piece through the other with heights rounded to whole layers, and needs 0.4 / 0.25 / 0.1 / 0 mm per side. Use loose for sliding pieces over 80 mm. It does not model bridge sag, blobs or warping, so for a tight or long fit, offer a short test piece first.
+7. **Print simulation, always:** `uv run python tools/print_check.py FILE`. Use the Orca `.3mf` if there is one. It finds lines printed on air, long bridges, nozzle collisions, moves off the bed and excess flow; not warping, heat, sagging or the head's full shape.
+8. **Fix and repeat.** Exit codes: 0 passed, 1 problem, 2 could not judge (never a pass). Explain a remaining problem and ask; only if the user accepts it: `python3 tools/gate.py waive FILE print|strength|fit "reason"`.
+9. **Show it in Orca:** open the checked `.3mf` for the user. They click Slice plate and look at the preview. Read their slice through the `orcaslicer` MCP and compare it with the checks.
+10. **The user approves the final print.** Never send a job to the printer without their explicit OK for that slice.
+11. **Afterwards, ask how it came out** (fit, strength, defects) and add it to `parts/<part>/notes.md`. Read those notes before changing the part.
 
 ## Files
 Scripts export to `out/`, an inbox that is emptied when an agent finishes (or run `python3 tools/organize.py`). Don't put part files elsewhere.
 ```
 models/<part>.py          parametric source
-parts/<part>/part.json    the user's answers: material, use, strength
+parts/<part>/part.json    the user's answers: material, use, strength, fit
 parts/<part>/notes.md     print results and lessons
 parts/<part>/cad/         STEP          parts/<part>/mesh/    STL
 parts/<part>/orca/        Orca 3MF      parts/<part>/gcode/   sliced files
@@ -66,11 +68,11 @@ Name files `<part>_<piece>.<ext>` so they are filed correctly. Use lower case an
 | `freecad` | touch-ups, drawings, FEM in the FreeCAD window | FreeCAD open, RPC server started |
 | `orcaslicer` | reading and changing live slicer settings, reading the user's slice | Orca open, OrcaSlicer MCP plugin active; it cannot slice or load models |
 
-Skills: `b123d-modeling` (new parts), `b123d-edit` (changes), `b123d-repair` (broken solids).
+Skills: `/print-part` (starts the workflow above), `b123d-modeling` (new parts), `b123d-edit` (changes), `b123d-repair` (broken solids).
 
 ## Shop settings (fill in / correct these)
 - Printer: Flashforge Creator 5 Pro, 0.4 mm nozzle, 256 x 256 mm bed (from the Orca profile). `tools/print_profile.json` holds the settings used for trial slices; update it when the usual settings change.
-- Fit clearance between mating printed parts: 0.25 mm (default until tested)
+- Fit clearance between mating printed parts: 0.25 mm per side (default until tested; `tools/fit_check.py` uses it for sliding fits)
 - Min wall: 1.2 mm (3 perimeters at 0.4 mm)
 - Laser: TODO (model, bed size)
 - Laser kerf: TODO (measure; typical 0.1–0.2 mm on plywood/acrylic)

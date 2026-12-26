@@ -1,9 +1,9 @@
 """Enforce the printed-part checks (standard library only; wired up in .claude/settings.json).
 
-  python3 tools/gate.py intake PART --material PLA --use "holds desk cables" --strength no|yes [--load "30 N up on one post"]
+  python3 tools/gate.py intake PART --material PLA --use "holds desk cables" --strength no|yes [--load "30 N up on one post"] --fit no|"lid, snug"
                                                                # save the USER'S answers in parts/PART/part.json; never guess them
   python3 tools/gate.py status FILE                            # which checks FILE has
-  python3 tools/gate.py waive FILE strength|print "reason"     # accept a failed/unclear/skipped check; ONLY with the user's OK
+  python3 tools/gate.py waive FILE strength|fit|print "reason"     # accept a failed/unclear/skipped check; ONLY with the user's OK
   python3 tools/gate.py hook                                   # used by Claude Code hooks (JSON on stdin)
 
 The check tools save a receipt tied to the file's exact contents, so any change to the file needs new checks.
@@ -15,6 +15,7 @@ from organize import organize, part_name
 ROOT = Path(__file__).resolve().parent.parent
 STATE = ROOT / '.checks'
 KINDS = {'strength': 'uv run python tools/strength_check.py {f} --load <box> --force <Fx,Fy,Fz>',
+         'fit': 'uv run python tools/fit_check.py {f} --fixed N --moving N --move dx,dy,dz [--slide x-100] --fit <kind>',
          'print': 'uv run python tools/print_check.py {f}'}
 PART = ('.step', '.stp', '.stl', '.3mf')
 LIVE_SLICE = re.compile(r'mcp__orcaslicer__(slice|slice_and_wait|apply_and_slice|save_gcode)$')
@@ -37,11 +38,11 @@ def intake(path):
 
 def missing(path, since=0):
     info = intake(path); part = part_name(path)
-    if not info: return [f'the user has not been asked about "{part}" yet: ask them (material first, then use, then whether strength matters; '
-                         f'subagents hand the questions back), then run python3 tools/gate.py intake {part} --material .. --use ".." --strength yes|no']
+    if not info or 'fit' not in info: return [f'the user has not been asked about "{part}" yet: ask them (material first, then use, then whether strength matters, then what it fits into; '
+                         f'subagents hand the questions back), then run python3 tools/gate.py intake {part} --material .. --use ".." --strength yes|no --fit no|"strap slides through tunnel"']
     r = receipts(path); out = []
     for k, cmd in KINDS.items():
-        if k == 'strength' and not info['strength']: continue
+        if k in ('strength', 'fit') and not info.get(k): continue
         q = r.get(k)
         if not q or q['time'] < since: out.append(f'{k} check not run on this version: ' + cmd.format(f=shlex.quote(str(path))))
         elif q['code'] and not q.get('waived'):
@@ -119,10 +120,11 @@ def main():
         STATE.mkdir(exist_ok=True); receipt_file(a[1]).write_text(json.dumps(r, indent=1)); print('recorded')
     elif a[:1] == ['intake']:
         ap = argparse.ArgumentParser(); ap.add_argument('part'); ap.add_argument('--material', required=True); ap.add_argument('--use', required=True)
-        ap.add_argument('--strength', required=True, choices=('yes', 'no')); ap.add_argument('--load', default=''); o = ap.parse_args(a[1:])
+        ap.add_argument('--strength', required=True, choices=('yes', 'no')); ap.add_argument('--load', default='')
+        ap.add_argument('--fit', required=True, help='no, or what must fit and how: loose, sliding, snug, press'); o = ap.parse_args(a[1:])
         if o.strength == 'yes' and not o.load: sys.exit('--strength yes needs --load: ask the user what it must hold')
         d = ROOT / 'parts' / part_name(o.part); d.mkdir(parents=True, exist_ok=True)
-        (d / 'part.json').write_text(json.dumps({'material': o.material, 'use': o.use, 'strength': o.strength == 'yes', 'load': o.load,
+        (d / 'part.json').write_text(json.dumps({'material': o.material, 'use': o.use, 'strength': o.strength == 'yes', 'load': o.load, 'fit': '' if o.fit.lower() == 'no' else o.fit,
                                                  'asked': time.strftime('%Y-%m-%d')}, indent=1) + '\n'); print(f'saved {d.relative_to(ROOT)}/part.json')
     else: sys.exit(__doc__)
 
