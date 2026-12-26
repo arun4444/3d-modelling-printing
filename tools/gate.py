@@ -3,7 +3,7 @@
   python3 tools/gate.py intake PART --material PLA --use "holds desk cables" --strength no|yes [--load "30 N up on one post"] --fit no|"lid, snug"
                                                                # save the USER'S answers in parts/PART/part.json; never guess them
   python3 tools/gate.py status FILE                            # which checks FILE has
-  python3 tools/gate.py waive FILE strength|fit|supports|print "reason"     # accept a failed/unclear/skipped check; ONLY with the user's OK
+  python3 tools/gate.py waive FILE strength|fit|supports|print|brim "reason"     # accept a failed/unclear/skipped check; ONLY with the user's OK
   python3 tools/gate.py plate SLICE.gcode clear|dirty "what the picture shows, what the user said"   # after tools/plate_photo.py; ONLY the user's answer
   python3 tools/gate.py ready SLICE.gcode                      # may this exact slice go to the printer? needs final_check.py and a clear plate
   python3 tools/gate.py hook                                   # used by Claude Code hooks (JSON on stdin)
@@ -174,7 +174,7 @@ def main():
             print(json.dumps({'systemMessage': f'tools/gate.py failed: {e!r}'}))
     elif len(a) == 2 and a[0] == 'status':
         m = missing(a[1]); print('\n'.join(m) or 'all checks done'); sys.exit(bool(m))
-    elif len(a) == 4 and a[0] == 'waive' and a[2] in KINDS and a[3].strip():
+    elif len(a) == 4 and a[0] == 'waive' and a[2] in (*KINDS, 'brim') and a[3].strip():
         r = receipts(a[1]); r['file'] = str(Path(a[1]).resolve())
         r.setdefault(a[2], {'code': 2, 'detail': 'not run'}).update(waived=a[3], time=time.time())
         STATE.mkdir(exist_ok=True); receipt_file(a[1]).write_text(json.dumps(r, indent=1)); print('recorded')
