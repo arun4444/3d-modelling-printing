@@ -4,6 +4,8 @@
                                                                # save the USER'S answers in parts/PART/part.json; never guess them
   python3 tools/gate.py status FILE                            # which checks FILE has
   python3 tools/gate.py waive FILE strength|fit|supports|print "reason"     # accept a failed/unclear/skipped check; ONLY with the user's OK
+  python3 tools/gate.py plate SLICE.gcode clear|dirty "what the picture shows, what the user said"   # after tools/plate_photo.py; ONLY the user's answer
+  python3 tools/gate.py ready SLICE.gcode                      # may this exact slice go to the printer? needs final_check.py and a clear plate
   python3 tools/gate.py hook                                   # used by Claude Code hooks (JSON on stdin)
 
 The check tools save a receipt tied to the file's exact contents, so any change to the file needs new checks.
@@ -22,6 +24,10 @@ PART = ('.step', '.stp', '.stl', '.3mf')
 LIVE_SLICE = re.compile(r'mcp__orcaslicer__(slice|slice_and_wait|apply_and_slice|save_gcode)$')
 LIVE_EDIT = re.compile(r'mcp__orcaslicer__(set_(?!plugin_config|filament_slot_mapping)|select_p|add_|remove_|delete_object|load_model|transform|'
                        r'cut_|mesh_|object_tool|auto_orient|duplicate|paint|texture|arrange|align|assign|open_|new_project)')
+
+PHOTO_AGE, PLATE_AGE = 15*60, 30*60      # s: picture to the user's answer, answer to printing
+CLAIM = re.compile(r'\*\*\s*ready to send to (the )?printer', re.I)
+SEND = re.compile(r'\b(curl|wget|nc|ncat|python3?|uv)\b.*(uploadGcode|printGcode|/server/files/upload|/printer/print/start|/api/files/local|:8899)', re.I | re.S)
 
 def digest(p): return hashlib.sha256(Path(p).read_bytes()).hexdigest()
 def receipt_file(p): return STATE / (digest(p) + '.json')
@@ -59,6 +65,33 @@ def missing(path, since=0):
         out.append(f'the project is sliced for {made} but the user chose {info["material"]}')
     return out
 
+def not_ready(gcode):
+    """Why this exact slice may not go to the printer yet; empty when it may."""
+    r = receipts(gcode); out = []; f, plate = r.get('final'), r.get('plate'); g = shlex.quote(str(gcode))
+    if not f: out.append(f'final check not run on this slice: uv run python tools/final_check.py {g} PROJECT.3mf')
+    elif f['code']: out.append('the final check ' + ('found problems' if f['code'] == 1 else 'could not judge the slice') + ': fix them, slice again and rerun it')
+    else:
+        q = Path(f['detail']['project'])
+        if not q.exists() or digest(q) != f['detail']['sha']: out.append('the project changed after the final check: slice and check again')
+        else:
+            out += missing(q)
+            out += [f'{k} check was waived, so not all checks pass' for k, v in receipts(q).items() if isinstance(v, dict) and v.get('waived')]
+    if not plate: out.append(f'plate not confirmed: uv run python tools/plate_photo.py {g}, show the user, then python3 tools/gate.py plate {g} clear "..."')
+    elif plate['code']: out.append('the plate is not clear: ' + plate['detail'])
+    elif time.time() - plate['time'] > PLATE_AGE: out.append('the plate was confirmed over 30 minutes ago: take a new picture and ask again')
+    return out
+
+def any_ready():
+    """(True, []) if some slice is ready, else (False, what the newest one still needs)."""
+    seen = []
+    for f in STATE.glob('*.json'):
+        try: r = json.loads(f.read_text())
+        except (OSError, ValueError): continue
+        p = Path(r.get('file', ''))
+        if p.suffix.lower() == '.gcode' and p.is_file() and digest(p) == f.stem: seen.append((f.stat().st_mtime, p))
+    todo = [not_ready(p) for _, p in sorted(seen, reverse=True)]
+    return (True, []) if [] in todo else (False, todo[0] if todo else ['no slice has had a final check: save the slice, then run tools/final_check.py'])
+
 def deny(why):
     print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': 'deny', 'permissionDecisionReason':
           'Blocked by the project workflow (CLAUDE.md, Printed-part workflow). ' + why}})); sys.exit(0)
@@ -74,6 +107,10 @@ def pre_tool(d):
         STATE.mkdir(exist_ok=True); (STATE / 'live_changed').touch(); return
     if tool != 'Bash': return
     cmd = inp.get('command', '')
+    # text that cat only writes to a file is not a command being run
+    if SEND.search(re.sub(r"(?ms)^\s*cat\s*>+\s*[^\n;&|]+<<\s*'(\w+)'\n.*?^\1$", '', cmd)):
+        ok, todo = any_ready()
+        if not ok: deny('Nothing may go to the printer yet. ' + ' | '.join(todo))
     if not re.search(r'orca-?slicer', cmd, re.I): return
     if re.search(r'orca-?slicer\S*["\']?\s[^;&|\n]*--(slice|export-?3mf)\b', cmd, re.I):
         deny('Do not run the slicer directly. Use: uv run python tools/print_check.py FILE (it slices, then checks the result).')
@@ -94,6 +131,18 @@ def changed():
     q = subprocess.run(['git', '-C', str(ROOT), 'status', '--porcelain', '-z', '-uall', '--ignored', '--', 'parts', 'out', 'models'], capture_output=True, text=True).stdout
     return [ROOT / e[3:] for e in q.split('\0') if len(e) > 3 and e[2] == ' ' and (ROOT / e[3:]).is_file()]
 
+def last_message(d):
+    if d.get('last_assistant_message'): return str(d['last_assistant_message'])
+    try: rows = Path(d['transcript_path']).read_text().splitlines()[-200:]
+    except (KeyError, OSError): return ''
+    for row in reversed(rows):
+        try: m = json.loads(row)
+        except ValueError: continue
+        if m.get('type') == 'assistant':
+            t = ' '.join(c.get('text', '') for c in m['message']['content'] if isinstance(c, dict) and c.get('type') == 'text')
+            if t: return t
+    return ''
+
 def stop(d):
     organize(); todo, group, files = [], {}, changed(); rank = {'.3mf': 0, '.step': 1, '.stp': 1, '.stl': 2}
     for p in files:
@@ -105,6 +154,11 @@ def stop(d):
         if p.parent == ROOT / 'models' and p.suffix == '.py':
             made = [q.stat().st_mtime for q in (ROOT / 'parts' / p.stem).rglob('*') if q.is_file() and q.name != 'part.json']
             if p.stat().st_mtime > max(made, default=0): todo.append(f'models/{p.name} changed but was not run to export the part')
+    if CLAIM.search(last_message(d)):       # always enforced, also on the second try
+        ok, why = any_ready()
+        if not ok:
+            print(json.dumps({'decision': 'block', 'reason': 'You told the user the slice is ready to send to the printer, but it is not:\n- ' + '\n- '.join(why) +
+                              '\nFinish these, or correct that statement to the user and say what is outstanding.'})); return
     if not todo: return
     text = 'Printed-part checks are not finished:\n- ' + '\n- '.join(todo)
     if d.get('stop_hook_active'): print(json.dumps({'systemMessage': text}))   # already asked once: warn the user, do not loop
@@ -124,6 +178,12 @@ def main():
         r = receipts(a[1]); r['file'] = str(Path(a[1]).resolve())
         r.setdefault(a[2], {'code': 2, 'detail': 'not run'}).update(waived=a[3], time=time.time())
         STATE.mkdir(exist_ok=True); receipt_file(a[1]).write_text(json.dumps(r, indent=1)); print('recorded')
+    elif len(a) == 2 and a[0] == 'ready':
+        m = not_ready(a[1]); print('\n'.join(m) or 'READY: this slice may go to the printer'); sys.exit(bool(m))
+    elif len(a) == 4 and a[0] == 'plate' and a[2] in ('clear', 'dirty') and a[3].strip():
+        shot = receipts(a[1]).get('photo')
+        if not shot or time.time() - shot['time'] > PHOTO_AGE: sys.exit('take a new picture first: uv run python tools/plate_photo.py ' + shlex.quote(a[1]))
+        record(a[1], 'plate', int(a[2] == 'dirty'), a[3]); print('recorded')
     elif a[:1] == ['intake']:
         ap = argparse.ArgumentParser(); ap.add_argument('part'); ap.add_argument('--material', required=True); ap.add_argument('--use', required=True)
         ap.add_argument('--strength', required=True, choices=('yes', 'no')); ap.add_argument('--load', default='')
