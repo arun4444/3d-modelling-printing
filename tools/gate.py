@@ -3,12 +3,12 @@
   python3 tools/gate.py intake PART --material PLA --use "holds desk cables" --strength no|yes [--load "30 N up on one post"] --fit no|"lid, snug"
                                                                # save the USER'S answers in parts/PART/part.json; never guess them
   python3 tools/gate.py status FILE                            # which checks FILE has
-  python3 tools/gate.py waive FILE strength|fit|print "reason"     # accept a failed/unclear/skipped check; ONLY with the user's OK
+  python3 tools/gate.py waive FILE strength|fit|supports|print "reason"     # accept a failed/unclear/skipped check; ONLY with the user's OK
   python3 tools/gate.py hook                                   # used by Claude Code hooks (JSON on stdin)
 
 The check tools save a receipt tied to the file's exact contents, so any change to the file needs new checks.
 """
-import argparse, hashlib, json, os, re, shlex, subprocess, sys, time
+import argparse, hashlib, json, os, re, shlex, subprocess, sys, time, zipfile
 from pathlib import Path
 from organize import organize, part_name
 
@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 STATE = ROOT / '.checks'
 KINDS = {'strength': 'uv run python tools/strength_check.py {f} --load <box> --force <Fx,Fy,Fz>',
          'fit': 'uv run python tools/fit_check.py {f} --fixed N --moving N --move dx,dy,dz [--slide x-100] --fit <kind>',
+         'supports': 'uv run python tools/support_check.py {f}',
          'print': 'uv run python tools/print_check.py {f}'}
 PART = ('.step', '.stp', '.stl', '.3mf')
 LIVE_SLICE = re.compile(r'mcp__orcaslicer__(slice|slice_and_wait|apply_and_slice|save_gcode)$')
@@ -32,6 +33,10 @@ def record(path, kind, code, detail=''):
     STATE.mkdir(exist_ok=True); r = receipts(path); r['file'] = str(Path(path).resolve())
     r[kind] = {'code': code, 'time': time.time(), 'detail': detail}; receipt_file(path).write_text(json.dumps(r, indent=1))
 
+def supports_on(path):
+    if not str(path).lower().endswith('.3mf'): return False
+    with zipfile.ZipFile(path) as z: return json.loads(z.read('Metadata/project_settings.config')).get('enable_support') == '1'
+
 def intake(path):
     try: return json.loads((ROOT / 'parts' / part_name(path) / 'part.json').read_text())
     except (OSError, ValueError): return None
@@ -45,6 +50,7 @@ def missing(path, since=0):
         if k in ('strength', 'fit') and not info.get(k): continue
         q = r.get(k)
         if not q or q['time'] < since: out.append(f'{k} check not run on this version: ' + cmd.format(f=shlex.quote(str(path))))
+        elif k == 'supports' and q['code'] == 1 and supports_on(path): continue      # recommended, and switched on in the project
         elif q['code'] and not q.get('waived'):
             out.append(f'{k} check {"found a problem" if q["code"] == 1 else "could not judge the part"}: fix it and rerun, or ask the user to accept it and then run '
                        f'python3 tools/gate.py waive {shlex.quote(str(path))} {k} "reason"')

@@ -86,7 +86,7 @@ def probe(fixed, moving, slide):
         i, j = [q for q in range(3) if q != k]; lo = moving.min((0, 1)); hi = moving.max((0, 1)); grid = []
         for q in (i, j):
             a, b = min(lo[q], lo[q] + (dist if q == ax else 0)) - .4, max(hi[q], hi[q] + (dist if q == ax else 0)) + .4
-            grid.append(np.arange(a, b, STEP) + 0.0137)
+            grid.append(np.arange(a, b, STEP) + (0.0137, 0.0291)[len(grid)])   # uneven offsets: never run along a mesh edge
         F, M = lines(fixed, k, grid), lines(moving, k, grid); n = int(round(abs(dist)/STEP)) if ax in (i, j) else 0
         best = [np.inf, np.inf, 0.0, None]
         for s in sorted({int(q) for q in np.linspace(0, n, min(n, 60) + 1)}):

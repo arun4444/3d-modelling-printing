@@ -30,11 +30,17 @@ Applies to every request to design, change, slice or open a printed part, by any
 4. **Design**, then show a render and get the user's OK on the shape.
 5. **Strength, only if they said yes:** `uv run python tools/strength_check.py FILE --load <box> --force <Fx,Fy,Fz> [--fix <box>] [--material PLA]`. Run it with only the file to get the bounding box; `--help` explains the boxes. 10 N is about 1 kg. Limits are typical, not measured on this printer, so report estimates. Prefer STEP: STL/3MF models use blocks and are rough on thin walls.
 6. **Fit, only if pieces must fit:** `uv run python tools/fit_check.py FILE [FILE2] --fixed 0 --moving 1 --move dx,dy,dz [--slide x-129] --fit loose|sliding|snug|press`. Run it with only the file to list the bodies. It slides one piece through the other with heights rounded to whole layers, and needs 0.4 / 0.25 / 0.1 / 0 mm per side. Use loose for sliding pieces over 80 mm. It does not model bridge sag, blobs or warping, so for a tight or long fit, offer a short test piece first.
-7. **Print simulation, always:** `uv run python tools/print_check.py FILE`. Use the Orca `.3mf` if there is one. It finds lines printed on air, long bridges, nozzle collisions, moves off the bed and excess flow; not warping, heat, sagging or the head's full shape.
-8. **Fix and repeat.** Exit codes: 0 passed, 1 problem, 2 could not judge (never a pass). Explain a remaining problem and ask; only if the user accepts it: `python3 tools/gate.py waive FILE print|strength|fit "reason"`.
-9. **Show it in Orca:** open the checked `.3mf` for the user. They click Slice plate and look at the preview. Read their slice through the `orcaslicer` MCP and compare it with the checks.
-10. **The user approves the final print.** Never send a job to the printer without their explicit OK for that slice.
-11. **Afterwards, ask how it came out** (fit, strength, defects) and add it to `parts/<part>/notes.md`. Read those notes before changing the part.
+7. **Supports, always:** `uv run python tools/support_check.py FILE`. It lists each overhang, whether it needs support, the type, where, and how hard removal is. Tell the user in plain words, then:
+   - First avoid them: turn the part, use a 45 degree chamfer, or split it. Weigh this against layer direction if strength matters.
+   - Bridges up to 10 mm need none, but their lines must run across the gap. Up to 25 mm, support only if the underside matters; ask.
+   - Tree (slim) for small or scattered spots; normal (snug) for wide flat undersides. Build plate only, unless a spot can only be reached from the part.
+   - Easy removal: 0.2 mm top gap, 2 interface layers, 0.2 mm interface spacing, about 0.35 mm side gap. If PLA and PETG are both loaded, offer the other one as interface with a 0 mm gap.
+   - Never put supports in sliding gaps, threads or trapped cavities; change the design instead.
+8. **Print simulation, always:** `uv run python tools/print_check.py FILE`. Use the Orca `.3mf` if there is one. It finds lines printed on air, long bridges, nozzle collisions, moves off the bed and excess flow; not warping, heat, sagging or the head's full shape.
+9. **Fix and repeat.** Exit codes: 0 passed, 1 problem, 2 could not judge (never a pass). Explain a remaining problem and ask; only if the user accepts it: `python3 tools/gate.py waive FILE print|strength|fit|supports "reason"`.
+10. **Show it in Orca:** open the checked `.3mf` for the user. They click Slice plate and look at the preview. Read their slice through the `orcaslicer` MCP and compare it with the checks.
+11. **The user approves the final print.** Never send a job to the printer without their explicit OK for that slice.
+12. **Afterwards, ask how it came out** (fit, strength, defects) and add it to `parts/<part>/notes.md`. Read those notes before changing the part.
 
 ## Files
 Scripts export to `out/`, an inbox that is emptied when an agent finishes (or run `python3 tools/organize.py`). Don't put part files elsewhere.
