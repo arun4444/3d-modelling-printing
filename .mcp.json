@@ -1,0 +1,26 @@
+{
+  "mcpServers": {
+    "build123d": {
+      "command": "uv",
+      "args": [
+        "tool",
+        "run",
+        "--python",
+        "3.12",
+        "build123d-mcp@latest"
+      ]
+    },
+    "freecad": {
+      "command": "uvx",
+      "args": [
+        "freecad-mcp"
+      ]
+    },
+    "orcaslicer": {
+      "command": "uvx",
+      "args": [
+        "orcaslicer-mcp==0.1.33"
+      ]
+    }
+  }
+}

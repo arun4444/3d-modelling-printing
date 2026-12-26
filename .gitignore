@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+out/
+*.FCBak
+.checks/
+.claude/settings.local.json
+*.log
