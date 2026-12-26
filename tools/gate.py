@@ -164,11 +164,27 @@ def stop(d):
     if d.get('stop_hook_active'): print(json.dumps({'systemMessage': text}))   # already asked once: warn the user, do not loop
     else: print(json.dumps({'decision': 'block', 'reason': text + '\nFinish them (CLAUDE.md, Printed-part workflow). If you need the user to answer something, ask now.'}))
 
+WELCOME = """3D printing workflow
+  Start:   /print-part <file or part name>        e.g. /print-part cable_management
+           /print-part a wall hook for headphones     (new design)
+  Or just say it: "print this", "change the lid", "the strap is too tight"
+  You will be asked: material, use, strength, fit. Then you:
+    1. OK the shape
+    2. click Slice plate in Orca, then say "sliced"
+    3. confirm the plate is clean from the camera picture
+    4. wait for the bold line "Ready to send to printer", then click Print in Orca
+    5. say how it came out, so the next one is better
+  Parts so far: {parts}"""
+
+def welcome():
+    parts = sorted(p.name for p in (ROOT / 'parts').glob('*') if p.is_dir())
+    print(json.dumps({'systemMessage': WELCOME.format(parts=', '.join(parts) or 'none yet')}))
+
 def main():
     a = sys.argv[1:]
     if a[:1] == ['hook']:
         d = json.load(sys.stdin); ev = d.get('hook_event_name')
-        try: pre_tool(d) if ev == 'PreToolUse' else stop(d)
+        try: pre_tool(d) if ev == 'PreToolUse' else welcome() if ev == 'SessionStart' else stop(d)
         except Exception as e:
             if ev == 'PreToolUse' and (LIVE_SLICE.match(d.get('tool_name', '')) or 'orca' in str(d.get('tool_input')).lower()): deny(f'The gate itself failed ({e!r}); fix tools/gate.py.')
             print(json.dumps({'systemMessage': f'tools/gate.py failed: {e!r}'}))
