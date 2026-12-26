@@ -5,3 +5,4 @@ out/
 .checks/
 .claude/settings.local.json
 *.log
+*.gcode

@@ -1,7 +1,7 @@
 """Enforce the printed-part checks (standard library only; wired up in .claude/settings.json).
 
   python3 tools/gate.py intake PART --material PLA --use "holds desk cables" --strength no|yes [--load "30 N up on one post"] --fit no|"lid, snug"
-                                                               # save the USER'S answers in parts/PART/part.json; never guess them
+                                                               # save the USER'S answers in models/PART/part.json; never guess them
   python3 tools/gate.py status FILE                            # which checks FILE has
   python3 tools/gate.py waive FILE strength|fit|supports|print|brim "reason"     # accept a failed/unclear/skipped check; ONLY with the user's OK
   python3 tools/gate.py plate SLICE.gcode clear|dirty "what the picture shows, what the user said"   # after tools/plate_photo.py; ONLY the user's answer
@@ -10,12 +10,13 @@
 
 The check tools save a receipt tied to the file's exact contents, so any change to the file needs new checks.
 """
-import argparse, hashlib, json, os, re, shlex, subprocess, sys, time, zipfile
+import argparse, hashlib, json, os, re, shlex, shutil, subprocess, sys, time, zipfile
 from pathlib import Path
-from organize import organize, part_name
+from organize import MODELS, organize, part_name
 
 ROOT = Path(__file__).resolve().parent.parent
 STATE = ROOT / '.checks'
+VETTED = ROOT / 'print_ready'       # only release() puts files here
 KINDS = {'strength': 'uv run python tools/strength_check.py {f} --load <box> --force <Fx,Fy,Fz>',
          'fit': 'uv run python tools/fit_check.py {f} --fixed N --moving N --move dx,dy,dz [--slide x-100] --fit <kind>',
          'supports': 'uv run python tools/support_check.py {f}',
@@ -44,7 +45,7 @@ def supports_on(path):
     with zipfile.ZipFile(path) as z: return json.loads(z.read('Metadata/project_settings.config')).get('enable_support') == '1'
 
 def intake(path):
-    try: return json.loads((ROOT / 'parts' / part_name(path) / 'part.json').read_text())
+    try: return json.loads((MODELS / part_name(path) / 'part.json').read_text())
     except (OSError, ValueError): return None
 
 def missing(path, since=0):
@@ -65,9 +66,9 @@ def missing(path, since=0):
         out.append(f'the project is sliced for {made} but the user chose {info["material"]}')
     return out
 
-def not_ready(gcode):
-    """Why this exact slice may not go to the printer yet; empty when it may."""
-    r = receipts(gcode); out = []; f, plate = r.get('final'), r.get('plate'); g = shlex.quote(str(gcode))
+def not_vetted(gcode):
+    """Which checks of this exact slice and its project are missing, failed or skipped; empty when all passed."""
+    out = []; f = receipts(gcode).get('final'); g = shlex.quote(str(gcode))
     if not f: out.append(f'final check not run on this slice: uv run python tools/final_check.py {g} PROJECT.3mf')
     elif f['code']: out.append('the final check ' + ('found problems' if f['code'] == 1 else 'could not judge the slice') + ': fix them, slice again and rerun it')
     else:
@@ -76,10 +77,36 @@ def not_ready(gcode):
         else:
             out += missing(q)
             out += [f'{k} check was waived, so not all checks pass' for k, v in receipts(q).items() if isinstance(v, dict) and v.get('waived')]
+    return out
+
+def not_ready(gcode):
+    """Why this exact slice may not go to the printer yet; empty when it may."""
+    out = not_vetted(gcode); plate = receipts(gcode).get('plate'); g = shlex.quote(str(gcode))
     if not plate: out.append(f'plate not confirmed: uv run python tools/plate_photo.py {g}, show the user, then python3 tools/gate.py plate {g} clear "..."')
     elif plate['code']: out.append('the plate is not clear: ' + plate['detail'])
     elif time.time() - plate['time'] > PLATE_AGE: out.append('the plate was confirmed over 30 minutes ago: take a new picture and ask again')
     return out
+
+def release(gcode):
+    """Copy a fully passed slice and its project to print_ready/, in place of the part's earlier version. Returns what is missing, or []."""
+    todo = not_vetted(gcode)
+    if todo: return todo
+    project = Path(receipts(gcode)['final']['detail']['project']); part = part_name(project)
+    keep = MODELS / part / 'gcode' / f'{project.stem}.gcode'; keep.parent.mkdir(parents=True, exist_ok=True)
+    if Path(gcode).resolve() != keep.resolve(): shutil.copy2(gcode, keep)
+    VETTED.mkdir(exist_ok=True)
+    for old in VETTED.glob('*'):
+        if old.is_file() and part_name(old) == part and old.suffix in ('.3mf', '.gcode'): old.unlink()      # copies; the originals stay in models/
+    shutil.copy2(project, VETTED / project.name); shutil.copy2(gcode, VETTED / keep.name); return []
+
+def unvetted():
+    """Files in print_ready/ that are not exact copies of something that passed every check."""
+    good = set()
+    for f in STATE.glob('*.json'):
+        try: d = json.loads(f.read_text()).get('final')
+        except (OSError, ValueError): continue
+        if d and d['code'] == 0: good |= {f.stem, d['detail']['sha']}
+    return [p for p in VETTED.rglob('*') if p.is_file() and p.name != 'README.md' and digest(p) not in good]
 
 def any_ready():
     """(True, []) if some slice is ready, else (False, what the newest one still needs)."""
@@ -100,7 +127,7 @@ def pre_tool(d):
     tool, inp = d.get('tool_name', ''), d.get('tool_input') or {}
     if LIVE_SLICE.match(tool):
         t = STATE / 'live_changed'; since = max(t.stat().st_mtime if t.exists() else 0, time.time() - 3600)
-        for p in {*(ROOT / 'parts').glob('*/orca/*.3mf'), *(Path(json.loads(f.read_text()).get('file', '')) for f in STATE.glob('*.json'))}:
+        for p in {*MODELS.glob('*/orca/*.3mf'), *(Path(json.loads(f.read_text()).get('file', '')) for f in STATE.glob('*.json'))}:
             if p.suffix.lower() == '.3mf' and p.exists() and not missing(p, since): return
         deny('Save the open project as a .3mf, then run its required checks. They must be newer than the last live change and under an hour old.')
     if LIVE_EDIT.match(tool):
@@ -127,9 +154,9 @@ def pre_tool(d):
                 if m: deny(f'{p.name} is not ready for Orca. ' + ' | '.join(m))
 
 def changed():
-    """Files under parts/, out/ and models/ that differ from the last commit."""
-    q = subprocess.run(['git', '-C', str(ROOT), 'status', '--porcelain', '-z', '-uall', '--ignored', '--', 'parts', 'out', 'models'], capture_output=True, text=True).stdout
-    return [ROOT / e[3:] for e in q.split('\0') if len(e) > 3 and e[2] == ' ' and (ROOT / e[3:]).is_file()]
+    """Files under models/ and out/ that differ from the last commit; downloads in source/ are not printed as they are."""
+    q = subprocess.run(['git', '-C', str(ROOT), 'status', '--porcelain', '-z', '-uall', '--ignored', '--', 'out', 'models'], capture_output=True, text=True).stdout
+    return [ROOT / e[3:] for e in q.split('\0') if len(e) > 3 and e[2] == ' ' and (ROOT / e[3:]).is_file() and '/source/' not in e]
 
 def last_message(d):
     if d.get('last_assistant_message'): return str(d['last_assistant_message'])
@@ -150,10 +177,12 @@ def stop(d):
     for v in group.values():      # one shape, several formats: check the Orca project, else the STEP, else the STL
         p = min(v, key=lambda q: rank[q.suffix.lower()]); m = missing(p)
         if m: todo.append(f'{p.relative_to(ROOT)}: ' + ' | '.join(m))
+    todo += [f'{p.relative_to(ROOT)} has not passed the final check: move it to its folder in models/; only final_check.py adds files to print_ready/' for p in unvetted()]
     for p in files:
-        if p.parent == ROOT / 'models' and p.suffix == '.py':
-            made = [q.stat().st_mtime for q in (ROOT / 'parts' / p.stem).rglob('*') if q.is_file() and q.name != 'part.json']
-            if p.stat().st_mtime > max(made, default=0): todo.append(f'models/{p.name} changed but was not run to export the part')
+        if p.parent == MODELS and p.suffix == '.py': todo.append(f'models/{p.name} is loose: move it to models/{p.stem}/{p.name} (its ROOT is then parents[2])')
+        elif p.suffix == '.py' and p.stem == p.parent.name and p.parent.parent == MODELS:
+            made = [q.stat().st_mtime for q in p.parent.glob('*/*') if q.is_file() and q.parent.name not in ('source', '__pycache__')]
+            if p.stat().st_mtime > max(made, default=0): todo.append(f'{p.relative_to(ROOT)} changed but was not run to export the part')
     if CLAIM.search(last_message(d)):       # always enforced, also on the second try
         ok, why = any_ready()
         if not ok:
@@ -174,11 +203,13 @@ WELCOME = """3D printing workflow
     3. confirm the plate is clean from the camera picture
     4. wait for the bold line "Ready to send to printer", then click Print in Orca
     5. say how it came out, so the next one is better
-  Parts so far: {parts}"""
+  Checked files, ready to print: print_ready/   ({ready})
+  Everything else for a part:    models/<part>/  ({parts})"""
 
 def welcome():
-    parts = sorted(p.name for p in (ROOT / 'parts').glob('*') if p.is_dir())
-    print(json.dumps({'systemMessage': WELCOME.format(parts=', '.join(parts) or 'none yet')}))
+    parts = sorted(p.name for p in MODELS.glob('*') if p.is_dir())
+    ready = sorted(p.name for p in VETTED.glob('*.3mf')) if VETTED.is_dir() else []
+    print(json.dumps({'systemMessage': WELCOME.format(parts=', '.join(parts) or 'none yet', ready=', '.join(ready) or 'none yet')}))
 
 def main():
     a = sys.argv[1:]
@@ -205,7 +236,7 @@ def main():
         ap.add_argument('--strength', required=True, choices=('yes', 'no')); ap.add_argument('--load', default='')
         ap.add_argument('--fit', required=True, help='no, or what must fit and how: loose, sliding, snug, press'); o = ap.parse_args(a[1:])
         if o.strength == 'yes' and not o.load: sys.exit('--strength yes needs --load: ask the user what it must hold')
-        d = ROOT / 'parts' / part_name(o.part); d.mkdir(parents=True, exist_ok=True)
+        d = MODELS / part_name(o.part); d.mkdir(parents=True, exist_ok=True)
         (d / 'part.json').write_text(json.dumps({'material': o.material, 'use': o.use, 'strength': o.strength == 'yes', 'load': o.load, 'fit': '' if o.fit.lower() == 'no' else o.fit,
                                                  'asked': time.strftime('%Y-%m-%d')}, indent=1) + '\n'); print(f'saved {d.relative_to(ROOT)}/part.json')
     else: sys.exit(__doc__)

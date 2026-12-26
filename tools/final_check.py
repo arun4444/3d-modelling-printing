@@ -2,6 +2,7 @@
 Usage: uv run python tools/final_check.py SLICE.gcode PROJECT.3mf
 SLICE is the user's own slice (orcaslicer MCP save_gcode); PROJECT is the checked project it was made from.
 Exit 0 = passed, 1 = problems found, 2 = could not check. The result is saved for tools/gate.py ready.
+A slice that passes is copied, with its project, to print_ready/; the slice is also kept in models/<part>/gcode/.
 Checks: same settings and amount of plastic as a fresh slice of the project; collisions, lines on air, bridges, bed limits and flow
 (print_check); prime tower present when needed, on the bed and clear of the part; supports; infill, walls and skins; temperatures;
 a brim on each piece that needs one: long and thin, tall on a small foot, ABS/ASA, or large with square corners.
@@ -153,4 +154,7 @@ if __name__ == '__main__':
     try: code = main(*sys.argv[1:])
     except SystemExit: raise
     except Exception as e: print(f'ERROR: could not check: {e!r}'); code = 2
-    gate.record(sys.argv[1], 'final', code, {'project': str(Path(sys.argv[2]).resolve()), 'sha': gate.digest(sys.argv[2])}); sys.exit(code)
+    gate.record(sys.argv[1], 'final', code, {'project': str(Path(sys.argv[2]).resolve()), 'sha': gate.digest(sys.argv[2])})
+    if code == 0:
+        left = gate.release(sys.argv[1]); print('not copied to print_ready/: ' + ' | '.join(left) if left else 'copied to print_ready/')
+    sys.exit(code)

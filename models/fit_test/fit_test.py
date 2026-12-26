@@ -1,6 +1,6 @@
 """Fit calibration: printed clearance gauge + laser kerf / slot-fit sheet.
 
-Run: uv run python models/fit_test.py
+Run: uv run python models/fit_test/fit_test.py
 
 PRINT (out/fit_test_plate.*, out/fit_test_peg.*)
   A plate with a row of round holes and a row of square holes, each sized
@@ -54,7 +54,7 @@ SQUARE = 30.0
 ENGRAVE_SIZE = 3.0
 GAP = 4.0                    # spacing between laser parts
 
-OUT = Path(__file__).resolve().parent.parent / "out"
+OUT = Path(__file__).resolve().parents[2] / "out"
 
 
 # ---------------------------------------------------------------- print gauge

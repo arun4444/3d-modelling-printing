@@ -1,6 +1,6 @@
 """Parametric open-top storage bin with optional dividers.
 
-Run: uv run python models/storage_bin.py
+Run: uv run python models/storage_bin/storage_bin.py
 """
 from pathlib import Path
 
@@ -17,7 +17,7 @@ CORNER_R = 4.0       # outer vertical corner radius
 DIVIDERS_X = 2       # dividers across the length (0 = none)
 DIVIDER_T = 1.2
 
-OUT = Path(__file__).resolve().parent.parent / "out"
+OUT = Path(__file__).resolve().parents[2] / "out"
 
 
 def make_bin():

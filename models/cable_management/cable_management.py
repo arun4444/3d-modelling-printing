@@ -1,7 +1,7 @@
 """Cable holder: downloaded mesh with roomier strap tunnels and straight end-post roofs.
 
-Run: uv run python models/cable_management.py
-Reads the downloaded STL and the first Orca project in parts/cable_management/ (neither is changed) and writes
+Run: uv run python models/cable_management/cable_management.py
+Reads the downloaded STL and the first Orca project in this folder (neither is changed) and writes
 out/cable_management_strong_v2.3mf (same Orca settings, new shape).
 No STEP or STL: they cannot carry the 90 degree bridge direction the roofs need.
 """
@@ -11,10 +11,10 @@ from pathlib import Path
 
 from build123d import Align, Box, Compound, Pos, Solid, Mesher
 
-ROOT = Path(__file__).resolve().parent.parent
-PART = ROOT / "parts" / "cable_management"
-STL = PART / "mesh" / "Cable Management-2.stl"
-PROJECT = PART / "orca" / "Cable Management-2_strong.3mf"
+PART = Path(__file__).resolve().parent
+ROOT = PART.parents[1]
+STL = PART / "source" / "cable_management_original.stl"
+PROJECT = PART / "orca" / "cable_management_strong.3mf"
 OUT = ROOT / "out"
 
 # --- parameters (mm); heights are above the bed, in the STL's own XY position ---
