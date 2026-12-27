@@ -36,7 +36,7 @@ Applies to every request to design, change, slice or open a printed part, by any
    - Tree (slim) for small or scattered spots; normal (snug) for wide flat undersides. Build plate only, unless a spot can only be reached from the part.
    - Easy removal: 0.2 mm top gap, 2 interface layers, 0.2 mm interface spacing, about 0.35 mm side gap. If PLA and PETG are both loaded, offer the other one as interface with a 0 mm gap.
    - Never put supports in sliding gaps, threads or trapped cavities; change the design instead.
-8. **Print simulation, always:** `uv run python tools/print_check.py FILE`. Use the Orca `.3mf` if there is one. It finds lines printed on air, long bridges, nozzle collisions, moves off the bed and excess flow; not warping, heat, sagging or the head's full shape.
+8. **Print simulation, always:** `uv run python tools/print_check.py FILE`. Use the Orca `.3mf` if there is one. Before running any check on a project saved from Orca, run `python3 tools/scrub.py FILE.3mf`: Orca stores the printer's serial number in it, and blanking it later voids the checks. It finds lines printed on air, long bridges, nozzle collisions, moves off the bed and excess flow; not warping, heat, sagging or the head's full shape.
    - **Brim, only where the shape needs it:** 5 mm on pieces that are long and thin (over 80 mm long, under 10 mm wide), tall on a small foot (over 25 mm high and over 3 times its narrow side), ABS or ASA, or over 150 mm long with square corners. Not on other wide, flat PLA or PETG pieces. Set it per piece, so export pieces with different needs as separate objects. If pieces must fit, use an outer brim with a 0.1 mm gap and tell the user to trim it smooth. Set it before opening the project in Orca, and list changed settings in `different_settings_to_system`, or Orca ignores them. `final_check.py` fails a slice without a needed brim; skip it only if the user says so: `python3 tools/gate.py waive PROJECT.3mf brim "reason"`.
 9. **Fix and repeat.** Exit codes: 0 passed, 1 problem, 2 could not judge (never a pass). Explain a remaining problem and ask; only if the user accepts it: `python3 tools/gate.py waive FILE print|strength|fit|supports "reason"`.
 10. **Show it in Orca:** open the checked `.3mf` for the user. They click Slice plate and look at the preview, including any warnings Orca shows, which the tools can't see.
@@ -57,10 +57,11 @@ models/<part>/cad/        STEP          models/<part>/mesh/    STL
 models/<part>/orca/       Orca 3MF      models/<part>/gcode/   sliced files
 models/<part>/laser/      SVG, DXF      models/<part>/images/  previews
 print_ready/              vetted files only: the Orca project and G-code of the latest version that passed every check
-tools/                    checks, gate, organiser
+tools/                    checks, gate, organiser, scrub.py (blanks printer details)
+.config/                  the user's printer serial number; never commit it or copy it into other files
 ```
 `print_ready/` is filled only by `tools/final_check.py`, when a slice passes with nothing waived; never copy, edit or save files there by hand. A new version replaces the part's old one. It does not replace the clean-plate photo, which every print still needs. G-code is not committed.
-Name files `<part>_<piece>.<ext>` so they are filed correctly. Use lower case and underscores. Commit after a part is finished or changed; Orca projects are versioned as `_v2`, never overwritten.
+Name files `<part>_<piece>.<ext>` so they are filed correctly. Use lower case and underscores. This repo is shared: `.githooks/pre-commit` refuses Orca projects that contain printer details (enable once per clone with `git config core.hooksPath .githooks`). Credit downloaded models in `THIRD_PARTY.md`, with the link, author and licence; ask the user for them. Commit after a part is finished or changed; Orca projects are versioned as `_v2`, never overwritten.
 
 ## Installed for modelling
 | Tool | Version | Use |

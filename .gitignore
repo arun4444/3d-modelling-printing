@@ -6,3 +6,5 @@ out/
 .claude/settings.local.json
 *.log
 *.gcode
+.config/
+*.gcode.3mf
